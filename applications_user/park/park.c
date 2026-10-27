@@ -18,7 +18,8 @@
 #include <lib/lfrfid/lfrfid_worker.h>
 #include <lfrfid/protocols/lfrfid_protocols.h>
 #include <nfc/nfc.h>
-#include <nfc/protocols/iso14443_3a/iso14443_3a_poller_sync.h>
+#include <nfc/nfc_poller.h>
+#include <nfc/protocols/iso14443_3a/iso14443_3a_poller.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -32,6 +33,7 @@
 #define VALASZ_IDO  9000
 #define KULCS_IDO   10000
 #define CDC_CSOMAG  64
+#define TAG         "Park"
 
 typedef enum {
     NezetMenu,
@@ -94,8 +96,11 @@ typedef struct {
     const SubGhzDevice* radio;
     bool radio_megy;
     ProtocolDict* rfid_szotar;
-    LFRFIDWorker* rfid;
     volatile int32_t rfid_talalat;
+    volatile bool nfc_kesz;
+    uint8_t nfc_uid[10];
+    uint8_t nfc_uid_hossz;
+    bool kulcs_kell;
 } Park;
 
 static void kijelzo_rajzol(Canvas* c, void* modell) {
@@ -193,6 +198,8 @@ static void sor_feldolgoz(Park* p, char* s) {
         for(uint8_t i = p->uj_sor; i < SOROK; i++) sor_ir(p, i, "");
         p->uj_sor = 0;
         if(p->mod == ModTavoli) kijelzo_ir(p, NULL, "OK: frissites", false);
+    } else if(s[0] == 'O' && n == 1) {
+        p->kulcs_kell = true;
     } else if((s[0] == 'V' || s[0] == 'E') && s[1] == ' ') {
         uzenet(p, s + 2);
         notification_message(p->ertesites, s[0] == 'V' ? &sequence_success : &sequence_error);
@@ -305,48 +312,76 @@ static void kartya_jelent(Park* p, const char* tipus, const char* adat) {
     notification_message(p->ertesites, &sequence_single_vibro);
 }
 
-static bool kulcs_kor(Park* p) {
+static NfcCommand nfc_esemeny(NfcGenericEvent e, void* ctx) {
+    Park* p = ctx;
+    const Iso14443_3aPollerEvent* ev = e.event_data;
+    if(e.protocol == NfcProtocolIso14443_3a && ev->type == Iso14443_3aPollerEventTypeReady) {
+        const Iso14443_3aData* d = nfc_poller_get_data(e.instance);
+        size_t n = 0;
+        const uint8_t* uid = iso14443_3a_get_uid(d, &n);
+        if(n > sizeof(p->nfc_uid)) n = sizeof(p->nfc_uid);
+        memcpy(p->nfc_uid, uid, n);
+        p->nfc_uid_hossz = n;
+        p->nfc_kesz = true;
+        return NfcCommandStop;
+    }
+    return NfcCommandContinue;
+}
+
+static bool rfid_kor(Park* p) {
+    FURI_LOG_I(TAG, "rfid indul");
     p->rfid_talalat = -1;
-    lfrfid_worker_read_start(p->rfid, LFRFIDWorkerReadTypeAuto, rfid_kesz, p);
+    LFRFIDWorker* w = lfrfid_worker_alloc(p->rfid_szotar);
+    lfrfid_worker_start_thread(w);
+    lfrfid_worker_read_start(w, LFRFIDWorkerReadTypeAuto, rfid_kesz, p);
     uint32_t vege = furi_get_tick() + 2500;
     while(furi_get_tick() < vege && p->rfid_talalat < 0) furi_delay_ms(50);
-    lfrfid_worker_stop(p->rfid);
-    if(p->rfid_talalat >= 0) {
-        uint8_t adat[16] = {0};
-        size_t n = protocol_dict_get_data_size(p->rfid_szotar, p->rfid_talalat);
-        if(n > sizeof(adat)) n = sizeof(adat);
-        protocol_dict_get_data(p->rfid_szotar, p->rfid_talalat, adat, n);
-        char h[40];
-        hex(adat, n, h, sizeof(h));
-        kartya_jelent(p, protocol_dict_get_name(p->rfid_szotar, p->rfid_talalat), h);
-        return true;
-    }
+    lfrfid_worker_stop(w);
+    lfrfid_worker_stop_thread(w);
+    lfrfid_worker_free(w);
+    FURI_LOG_I(TAG, "rfid kesz %ld", (long)p->rfid_talalat);
+    if(p->rfid_talalat < 0) return false;
+    uint8_t adat[16] = {0};
+    size_t n = protocol_dict_get_data_size(p->rfid_szotar, p->rfid_talalat);
+    if(n > sizeof(adat)) n = sizeof(adat);
+    protocol_dict_get_data(p->rfid_szotar, p->rfid_talalat, adat, n);
+    char h[40];
+    hex(adat, n, h, sizeof(h));
+    kartya_jelent(p, protocol_dict_get_name(p->rfid_szotar, p->rfid_talalat), h);
+    return true;
+}
+
+static bool nfc_kor(Park* p) {
+    FURI_LOG_I(TAG, "nfc indul");
+    p->nfc_kesz = false;
     Nfc* nfc = nfc_alloc();
-    Iso14443_3aData d = {0};
-    bool jo = iso14443_3a_poller_sync_read(nfc, &d) == Iso14443_3aErrorNone;
+    NfcPoller* poller = nfc_poller_alloc(nfc, NfcProtocolIso14443_3a);
+    nfc_poller_start(poller, nfc_esemeny, p);
+    uint32_t vege = furi_get_tick() + 1500;
+    while(furi_get_tick() < vege && !p->nfc_kesz) furi_delay_ms(50);
+    nfc_poller_stop(poller);
+    nfc_poller_free(poller);
     nfc_free(nfc);
-    if(jo) {
-        char h[24];
-        hex(d.uid, d.uid_len, h, sizeof(h));
-        kartya_jelent(p, "NFC-A", h);
-        return true;
-    }
-    return false;
+    FURI_LOG_I(TAG, "nfc kesz %d", p->nfc_kesz);
+    if(!p->nfc_kesz) return false;
+    char h[24];
+    hex(p->nfc_uid, p->nfc_uid_hossz, h, sizeof(h));
+    kartya_jelent(p, "NFC-A", h);
+    return true;
 }
 
 static void kulcs_olvasas(Park* p) {
     radio_leallit(p);
     uzenet(p, "Erintsd a kartyat vagy   kulcstartot a Flipper   hatuljahoz...");
     kijelzo_ir(p, NULL, "Olvasas, 10 mp", false);
-    if(!p->rfid) {
-        p->rfid_szotar = protocol_dict_alloc(lfrfid_protocols, LFRFIDProtocolMax);
-        p->rfid = lfrfid_worker_alloc(p->rfid_szotar);
-        lfrfid_worker_start_thread(p->rfid);
-    }
+    if(!p->rfid_szotar) p->rfid_szotar = protocol_dict_alloc(lfrfid_protocols, LFRFIDProtocolMax);
     uint32_t vege = furi_get_tick() + KULCS_IDO;
     bool talalt = false;
-    while(!talalt && furi_get_tick() < vege && p->fut) talalt = kulcs_kor(p);
-    if(!talalt) uzenet(p, "Nem volt kartya. OK: ujra");
+    while(!talalt && furi_get_tick() < vege && p->fut) talalt = rfid_kor(p) || nfc_kor(p);
+    if(!talalt) {
+        uzenet(p, "Nem volt kartya. OK: ujra");
+        kuld(p, "N\n");
+    }
     kijelzo_ir(p, NULL, "OK: kulcs  Vissza: ki", false);
     radio_indit(p);
 }
@@ -364,11 +399,9 @@ static void dokk_be(Park* p) {
 
 static void dokk_ki(Park* p) {
     radio_felszabadit(p);
-    if(p->rfid) {
-        lfrfid_worker_stop_thread(p->rfid);
-        lfrfid_worker_free(p->rfid);
+    if(p->rfid_szotar) {
         protocol_dict_free(p->rfid_szotar);
-        p->rfid = NULL;
+        p->rfid_szotar = NULL;
     }
     furi_hal_cdc_set_callbacks(CDC_CSATORNA, NULL, NULL);
     cli_vcp_disable(p->cli_vcp);
@@ -406,7 +439,10 @@ static int32_t munkas(void* ctx) {
             int32_t n;
             while((n = furi_hal_cdc_receive(CDC_CSATORNA, b, sizeof(b))) > 0) bajtok(p, b, n);
             radio_feldolgoz(p);
-            if(!(j & FuriFlagError) && (j & JelKulcs)) kulcs_olvasas(p);
+            if((!(j & FuriFlagError) && (j & JelKulcs)) || p->kulcs_kell) {
+                p->kulcs_kell = false;
+                kulcs_olvasas(p);
+            }
             if(furi_get_tick() - hello > 5000) {
                 hello = furi_get_tick();
                 char s[48];
