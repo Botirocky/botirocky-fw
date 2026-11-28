@@ -1,13 +1,45 @@
 # Botirocky FW
 
-A [Momentum](https://github.com/Next-Flip/Momentum-Firmware) Flipper Zero firmware saját változata.
+A [Momentum](https://github.com/Next-Flip/Momentum-Firmware) Flipper Zero firmware saját változata: saját arculat, animációk, asset packok és appok.
 
-- **Saját arculat:** Botirocky névvel az About-képernyőn és a frissítőcsomag nevében.
-- **Saját animációk:** egy szerverszekrény és egy logó, a [`botirocky/anim_gen.py`](botirocky/anim_gen.py) generálja őket. Benne vannak a gyári animációk között, és egy külön **Botirocky** asset packban is (Momentum Settings → Interface → Graphics → Asset pack).
-- **Saját app:** benne van a `wifi_recon` WiFi-szkenner.
-- **Külön SD-csomag:** a [`botirocky/sd_csomag.sh`](botirocky/sd_csomag.sh) letölti és összecsomagolja a [Flipper-IRDB](https://github.com/logickworkshop/Flipper-IRDB) (~8900 távirányító, CC0) és a [FlipperMusicRTTTL](https://github.com/neverfa11ing/FlipperMusicRTTTL) (~1250 dallam) tartalmát. A kész csomagot az SD-kártya gyökerébe kell kicsomagolni.
+## Tartalom
 
-Build: `./fbt COMPACT=1 DEBUG=0 updater_package` → `dist/f7-C/*.tgz`. A Flipperre a qFlipper „Install from file” menüjével tölthető fel.
+| Rész | Hol | Mit csinál |
+|---|---|---|
+| Arculat | `fbt_options.py`, `about.c` | Botirocky név az About-képernyőn és a frissítőcsomag nevében |
+| Botirocky asset pack | `assets/packs/Botirocky` | szerverszekrény- és logóanimáció ([`anim_gen.py`](botirocky/anim_gen.py)) |
+| **MrRobot asset pack** | `assets/packs/MrRobot` | teljes hacker-téma: 9 animáció, 26 ikon, szintlépés, terminálfontok ([`mrrobot_gen.py`](botirocky/mrrobot_gen.py)) |
+| `wifi_recon` app | `applications_user/wifi_recon` | WiFi-szkenner ESP32-vel, UART-on |
+| `park` app | `applications_user/park` | otthoni szerverpark távirányítója WiFi Devboardon át, dokk módban kulcsolvasó és 433 MHz-es figyelő |
+| SD-csomag | [`botirocky/sd_csomag.sh`](botirocky/sd_csomag.sh) | [Flipper-IRDB](https://github.com/logickworkshop/Flipper-IRDB) (~8900 távirányító) + [FlipperMusicRTTTL](https://github.com/neverfa11ing/FlipperMusicRTTTL) (~1250 dallam) |
+
+## MrRobot téma
+
+Sötét, terminálos hacker-hangulat 1 biten. Minden rajz saját, Pythonból generált: egy arctalan kapucnis figura, glitch, parancssor, megfigyelő kamera, visszaszámláló óra, túlhevülő termosztát egy Raspberry Pi-vel, neon ARCADE-felirat.
+
+![Animációk](botirocky/kepek/mrrobot_animaciok.png)
+
+![Ikonok](botirocky/kepek/mrrobot_ikonok.png)
+
+- **Animációk:** `MR_TERMINAL`, `MR_KAPUCNI`, `MR_HELLO`, `MR_ZAJ`, `MR_TERMOSZTAT`, `MR_ORA`, `MR_TORLES`, `MR_ARCADE`, `MR_KAMERA`
+- **Ikonok:** útlevél-háttér és 3 portré, zárolt képernyő, BLE-párosítás, NFC, RFID, Sub-GHz, U2F, iButton, IR, a gyári delfines jelenetek helyett
+- **Fontok:** Primary = Ttyp0 Bold 12 (Uwe Waldmann), Secondary = Misc-Fixed 5x8 (public domain)
+
+Újragenerálás: `python3 botirocky/mrrobot_gen.py`. A PNG-k az `assets/packs/MrRobot` mappába kerülnek, és a firmware-build becsomagolja őket.
+
+Bekapcsolás a Flipperen: Momentum Settings → Interface → Graphics → Asset pack → **MrRobot**.
+
+## Build és telepítés
+
+```sh
+./fbt COMPACT=1 DEBUG=0 updater_package
+```
+
+A kész csomag: `dist/f7-C/*.tgz`. A Flipperre a qFlipper „Install from file” menüjével tölthető fel. Kész csomagok: [Releases](https://github.com/Botirocky/botirocky-fw/releases).
+
+Csak az asset pack cseréje, firmware nélkül: a lefordított `asset_packs/MrRobot` mappát másold az SD-kártya `/ext/asset_packs/` könyvtárába.
+
+---
 
 Az alábbiakban az eredeti Momentum-leírás következik.
 
